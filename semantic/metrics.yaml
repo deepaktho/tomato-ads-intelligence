@@ -1,0 +1,375 @@
+
+version: 1.0
+project: Tomato Ads
+dialect: duckdb
+schema: analytics
+currency: INR
+
+description: >
+  Semantic layer for restaurant advertising,
+  platform performance and incrementality analysis.
+
+time_conventions:
+  start_date: "2026-04-06"
+  end_date: "2026-10-04"
+  week_start: Monday
+  default_week_column: analysis_week
+  week_21_start: "2026-08-24"
+
+tables:
+
+  dim_restaurants:
+    grain: One row per restaurant
+    primary_key: [restaurant_id]
+    dimensions:
+      - restaurant_id
+      - name
+      - city
+      - cuisine
+      - rating
+      - ever_boosted
+      - first_campaign_date
+
+  dim_campaigns:
+    grain: One row per campaign
+    primary_key: [campaign_id]
+    dimensions:
+      - campaign_id
+      - restaurant_id
+      - city
+      - cuisine
+      - objective
+      - start_date
+      - end_date
+
+  dim_city_calendar:
+    grain: One row per city per date
+    primary_key: [city, date]
+    dimensions:
+      - city
+      - date
+      - analysis_week
+      - iso_week
+      - week_start_date
+      - is_weekend
+      - is_festival
+      - festival_name
+
+  fct_orders:
+    grain: One row per unique order attempt
+    primary_key: [order_id]
+    dimensions:
+      - restaurant_id
+      - customer_id
+      - city
+      - order_date
+      - analysis_week
+      - platform
+      - app_version
+      - payment_method
+      - status
+      - is_boost_active
+
+  fct_ad_clicks:
+    grain: One row per advertising click
+    primary_key: [click_id]
+    dimensions:
+      - campaign_id
+      - restaurant_id
+      - customer_id
+      - city
+      - click_date
+      - analysis_week
+      - platform
+      - is_within_campaign_dates
+
+  fct_ad_impressions:
+    grain: One row per campaign per date
+    primary_key: [campaign_id, date]
+    dimensions:
+      - campaign_id
+      - restaurant_id
+      - city
+      - date
+      - analysis_week
+      - is_within_campaign_dates
+
+  fct_sessions:
+    grain: One row per city, date, platform and app version
+    primary_key: [city, date, platform, app_version]
+    dimensions:
+      - city
+      - date
+      - platform
+      - app_version
+      - analysis_week
+
+  fct_attribution:
+    grain: One row per attributed delivered order
+    primary_key: [order_id]
+    dimensions:
+      - order_id
+      - click_id
+      - customer_id
+      - restaurant_id
+      - campaign_id
+      - city
+      - order_date
+      - click_date
+      - analysis_week
+
+metrics:
+
+  gmv:
+    description: Gross item value of delivered orders
+    aliases: [gross merchandise value, gross sales]
+    table: analytics.fct_orders
+    expression: SUM(gmv_inr)
+    unit: INR
+
+  net_gmv:
+    description: Delivered item value after discounts
+    table: analytics.fct_orders
+    expression: SUM(net_item_value_inr)
+    filter: is_delivered = TRUE
+    unit: INR
+
+  order_attempts:
+    table: analytics.fct_orders
+    expression: COUNT(*)
+    unit: count
+
+  delivered_orders:
+    aliases: [successful orders, completed orders]
+    table: analytics.fct_orders
+    expression: COUNT(*)
+    filter: is_delivered = TRUE
+    unit: count
+
+  cancelled_orders:
+    table: analytics.fct_orders
+    expression: COUNT(*)
+    filter: is_cancelled = TRUE
+    unit: count
+
+  payment_failed_orders:
+    table: analytics.fct_orders
+    expression: COUNT(*)
+    filter: is_payment_failed = TRUE
+    unit: count
+
+  aov:
+    aliases: [average order value]
+    numerator: gmv
+    denominator: delivered_orders
+    unit: INR
+
+  cancellation_rate:
+    numerator: cancelled_orders
+    denominator: order_attempts
+    unit: fraction
+
+  payment_failure_rate:
+    numerator: payment_failed_orders
+    denominator: order_attempts
+    unit: fraction
+
+  total_ad_spend:
+    description: All recorded advertising click costs
+    aliases: [ad spend, advertising spend, boost spend]
+    table: analytics.fct_ad_clicks
+    expression: SUM(cost_inr)
+    unit: INR
+
+  eligible_ad_spend:
+    table: analytics.fct_ad_clicks
+    expression: SUM(cost_inr)
+    filter: is_within_campaign_dates = TRUE
+    unit: INR
+
+  eligible_clicks:
+    table: analytics.fct_ad_clicks
+    expression: COUNT(*)
+    filter: is_within_campaign_dates = TRUE
+    unit: count
+
+  eligible_impressions:
+    table: analytics.fct_ad_impressions
+    expression: SUM(impressions)
+    filter: is_within_campaign_dates = TRUE
+    unit: count
+
+  ctr:
+    aliases: [click through rate, click-through rate]
+    numerator: eligible_clicks
+    denominator: eligible_impressions
+    unit: fraction
+
+  attributed_orders:
+    table: analytics.fct_attribution
+    expression: COUNT(*)
+    unit: count
+
+  converted_clicks:
+    table: analytics.fct_attribution
+    expression: COUNT(DISTINCT click_id)
+    unit: count
+
+  converted_customers:
+    table: analytics.fct_attribution
+    expression: COUNT(DISTINCT customer_id)
+    unit: count
+
+  click_conversion_rate:
+    description: Share of clicks leading to at least one attributed order
+    numerator: converted_clicks
+    denominator: eligible_clicks
+    unit: fraction
+
+  order_conversion_rate:
+    description: Attributed orders per eligible click
+    numerator: attributed_orders
+    denominator: eligible_clicks
+    unit: fraction
+
+  attributed_gmv:
+    table: analytics.fct_attribution
+    expression: SUM(gmv_inr)
+    unit: INR
+
+  roas:
+    aliases: [attributed roas, sales roas, return on ad spend]
+    numerator: attributed_gmv
+    denominator: eligible_ad_spend
+    unit: multiple
+    causal: false
+
+  incremental_roas:
+    aliases: [iroas, incremental return on ad spend]
+    description: Causally estimated incremental GMV divided by corresponding ad spend
+    requires_causal_analysis: true
+    available: false
+    unit: multiple
+
+  ever_boosted_restaurants:
+    table: analytics.dim_restaurants
+    expression: COUNT(DISTINCT restaurant_id)
+    filter: ever_boosted = TRUE
+    unit: count
+
+  sessions:
+    table: analytics.fct_sessions
+    expression: SUM(sessions)
+    unit: count
+
+  platform_conversion_rate:
+    numerator: delivered_orders
+    denominator: sessions
+    unit: fraction
+
+attribution:
+  method: last_click
+  window_hours: 24
+  same_customer: true
+  same_restaurant: true
+  delivered_orders_only: true
+  eligible_clicks_only: true
+  maximum_attributions_per_order: 1
+  multiple_orders_per_click: true
+  timestamp_tie_breaker: click_id DESC
+
+relationships:
+
+  - child: fct_orders
+    parent: dim_restaurants
+    keys: [restaurant_id]
+    cardinality: many_to_one
+
+  - child: dim_campaigns
+    parent: dim_restaurants
+    keys: [restaurant_id]
+    cardinality: many_to_one
+
+  - child: fct_ad_clicks
+    parent: dim_restaurants
+    keys: [restaurant_id]
+    cardinality: many_to_one
+
+  - child: fct_ad_clicks
+    parent: dim_campaigns
+    keys: [campaign_id]
+    cardinality: many_to_one
+
+  - child: fct_ad_impressions
+    parent: dim_campaigns
+    keys: [campaign_id]
+    cardinality: many_to_one
+
+  - child: fct_attribution
+    parent: dim_restaurants
+    keys: [restaurant_id]
+    cardinality: many_to_one
+
+  - child: fct_attribution
+    parent: fct_orders
+    keys: [order_id]
+    cardinality: one_to_one
+
+  - child: fct_attribution
+    parent: fct_ad_clicks
+    keys: [click_id]
+    cardinality: many_to_one
+
+query_rules:
+  - Use only approved analytical tables.
+  - Generate read-only SELECT queries.
+  - Aggregate facts independently before joining.
+  - Prevent join fanout and duplicate aggregation.
+  - Use NULLIF for zero denominators.
+  - Calculate ratios from aggregated components.
+  - Do not sum click_cost_inr from fct_attribution.
+  - Use city and date together for calendar joins.
+  - Use analysis_week for competition week numbers.
+  - Distinguish attributed revenue from incremental revenue.
+  - Do not claim causality from conventional ROAS.
+  - Use click date for advertising cohort metrics.
+  - Use order date for realized order performance.
+  - Do not attribute city-level sessions to individual restaurants.
+  - Do not sum distinct customer counts across groups.
+
+ambiguity_rules:
+  - term: conversion rate
+    action: clarify click conversion, order conversion or platform conversion
+
+  - term: incremental revenue
+    action: use causal estimates only
+
+  - term: active advertiser
+    action: require a date or date range
+
+  - term: revenue
+    action: clarify GMV, net GMV, attributed GMV or incremental GMV
+
+  - term: best restaurant
+    action: clarify ranking metric
+
+  - term: after launch
+    action: use verified city-specific rollout dates
+
+safety:
+  read_only: true
+  allow_multiple_statements: false
+  allowed_schema: analytics
+  forbidden_operations:
+    - INSERT
+    - UPDATE
+    - DELETE
+    - DROP
+    - ALTER
+    - CREATE
+    - TRUNCATE
+    - COPY
+    - ATTACH
+    - INSTALL
+    - LOAD
+    - EXPORT

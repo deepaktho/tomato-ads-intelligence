@@ -1,0 +1,27 @@
+.git/
+.venv/
+venv/
+
+__pycache__/
+**/__pycache__/
+*.pyc
+
+.pytest_cache/
+.ipynb_checkpoints/
+
+.env
+.env.*
+!.env.example
+
+.streamlit/secrets.toml
+
+data/
+Competition Doc/
+
+*.duckdb
+*.duckdb.wal
+*.zip
+
+.vscode/
+*.log
+*.tmp
